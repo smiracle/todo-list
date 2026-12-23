@@ -3,24 +3,110 @@
 <body>
   <div class="box" id="heading">
     <h1><%= listTitle %></h1>
+    <% if (isDateList) { %>
+    <div class="date-nav">
+      <a
+        href="/?date=<%= prevDateKey %>"
+        class="date-nav-btn"
+        aria-label="Previous day"
+        title="Previous day"
+      >
+        &lsaquo;
+      </a>
+      <form action="/" method="get" class="date-picker-form">
+        <input
+          type="date"
+          name="date"
+          value="<%= dateKey %>"
+          class="date-picker"
+          aria-label="Select date"
+          onChange="this.form.submit()"
+        />
+      </form>
+      <a
+        href="/?date=<%= nextDateKey %>"
+        class="date-nav-btn"
+        aria-label="Next day"
+        title="Next day"
+      >
+        &rsaquo;
+      </a>
+      <% if (!isToday) { %>
+      <a href="/" class="today-btn">Today</a>
+      <% } %>
+    </div>
+    <% } %>
   </div>
 
   <div class="box">
-    <% newListItems.forEach(item => { %>
-    <form action="/delete" method="post">
-      <div class="item">
-        <input type="checkbox" name="checkbox" value="<%=item._id%>" onChange="this.form.submit()">
-        <p>
-          <%= item.name %>
-        </p>
+    <div class="toolbar">
+      <div class="filter-pills" role="tablist" aria-label="Filter todos">
+        <a
+          href="<%= basePath %><%= filterJoiner %>filter=all"
+          class="filter-pill <%= filter === 'all' ? 'active' : '' %>"
+        >
+          All
+        </a>
+        <a
+          href="<%= basePath %><%= filterJoiner %>filter=active"
+          class="filter-pill <%= filter === 'active' ? 'active' : '' %>"
+        >
+          Active (<%= activeCount %>)
+        </a>
+        <a
+          href="<%= basePath %><%= filterJoiner %>filter=completed"
+          class="filter-pill <%= filter === 'completed' ? 'active' : '' %>"
+        >
+          Completed (<%= completedCount %>)
+        </a>
       </div>
-      <input type="hidden" name="listName" value="<%=listTitle%>"></input>
+
+      <% if (completedCount > 0) { %>
+      <form action="/clear-completed" method="post" class="clear-form">
+        <input type="hidden" name="listName" value="<%= listKey %>" />
+        <input type="hidden" name="filter" value="<%= filter %>" />
+        <button type="submit" class="clear-btn">Clear completed</button>
+      </form>
+      <% } %>
+    </div>
+
+    <% if (newListItems.length === 0) { %>
+    <p class="empty-state">
+      <%= filter === 'completed'
+        ? 'No completed items yet.'
+        : filter === 'active'
+        ? 'All caught up!'
+        : 'No tasks for this day yet.' %>
+    </p>
+    <% } %>
+
+    <% newListItems.forEach(item => { %>
+    <form action="/toggle" method="post">
+      <div class="item">
+        <input
+          type="checkbox"
+          name="completed"
+          <%= item.completed ? "checked" : "" %>
+          onChange="this.form.submit()"
+        />
+        <p><%= item.name %></p>
+      </div>
+      <input type="hidden" name="itemId" value="<%= item._id %>" />
+      <input type="hidden" name="listName" value="<%= listKey %>" />
+      <input type="hidden" name="filter" value="<%= filter %>" />
     </form>
     <% }) %>
 
-    <form class="" action="/" method="post">
-      <input type="text" name="newItem" placeholder="New Item" autocomplete="off">
-      <button type="submit" name="list" value=<%= listTitle %>>+</button>
+    <form class="add-item-form" action="/" method="post">
+      <input type="hidden" name="filter" value="<%= filter %>" />
+      <input
+        type="text"
+        name="newItem"
+        placeholder="Add a new task..."
+        aria-label="Add a new task"
+        autocomplete="off"
+      />
+      <button type="submit" class="add-btn" name="list" value="<%= listKey %>" aria-label="Add task">+</button>
     </form>
   </div>
   <%- include("footer") -%>
