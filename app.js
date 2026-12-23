@@ -1,47 +1,43 @@
-//jshint esversion:6
+//jshint esversion:8
 
 const mongoose = require("mongoose");
 const express = require("express");
-const bodyParser = require("body-parser");
 const _ = require("lodash");
 require("dotenv").config();
 const app = express();
 
 app.set("view engine", "ejs");
 app.use(express.static("public"));
-app.use(
-  bodyParser.urlencoded({
-    extended: true,
-  })
-);
+app.use(express.urlencoded({ extended: true }));
 
 // Connect to db
 main().catch((err) => console.log(err));
 async function main() {
   const mongoUrl =
     process.env.REACT_APP_MONGODB_URL || "mongodb://127.0.0.1:27017/todolistDB";
-  await mongoose.connect(mongoUrl, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true,
-  });
+  await mongoose.connect(mongoUrl);
 }
 
-const itemsSchema = {
+const itemsSchema = new mongoose.Schema({
   name: String,
   completed: {
     type: Boolean,
     default: false,
   },
-};
+});
 const Item = mongoose.model("Item", itemsSchema);
 
-const listSchema = {
+const listSchema = new mongoose.Schema({
   name: String,
   items: [itemsSchema],
-};
+});
 const List = mongoose.model("List", listSchema);
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Express 4 doesn't forward rejected promises to error handlers on its own.
+const asyncHandler = (fn) => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
 
 function formatDateKey(date) {
   const year = date.getFullYear();
@@ -120,17 +116,14 @@ function listRedirectUrl(listName, filter) {
   return filter && filter !== "all" ? `${basePath}?filter=${filter}` : basePath;
 }
 
-app.get("/", (req, res) => {
-  const todayKey = getTodayKey();
-  const dateKey = normalizeDateKey(req.query.date);
-  const filter = normalizeFilter(req.query.filter);
+app.get(
+  "/",
+  asyncHandler(async (req, res) => {
+    const todayKey = getTodayKey();
+    const dateKey = normalizeDateKey(req.query.date);
+    const filter = normalizeFilter(req.query.filter);
 
-  List.findOne({ name: dateKey }, function (err, foundList) {
-    if (err) {
-      console.log(err);
-      return res.status(500).send("Database error");
-    }
-
+    const foundList = await List.findOne({ name: dateKey });
     const items = foundList ? foundList.items : [];
     const completedCount = items.filter((item) => item.completed).length;
 
@@ -149,110 +142,87 @@ app.get("/", (req, res) => {
       activeCount: items.length - completedCount,
       completedCount,
     });
-  });
-});
+  })
+);
 
-app.post("/", function (req, res) {
-  const itemName = (req.body.newItem || "").trim();
-  const listName = req.body.list || getTodayKey();
-  const filter = normalizeFilter(req.body.filter);
+app.post(
+  "/",
+  asyncHandler(async (req, res) => {
+    const itemName = (req.body.newItem || "").trim();
+    const listName = req.body.list || getTodayKey();
+    const filter = normalizeFilter(req.body.filter);
 
-  if (!itemName) {
-    return res.redirect(listRedirectUrl(listName, filter));
-  }
-
-  const item = new Item({
-    name: itemName,
-    completed: false,
-  });
-
-  List.findOne({ name: listName }, function (err, foundList) {
-    if (err) {
-      console.log(err);
-      return res.redirect(listRedirectUrl(listName, filter));
+    if (itemName) {
+      const item = new Item({ name: itemName, completed: false });
+      const foundList = await List.findOne({ name: listName });
+      if (foundList) {
+        foundList.items.push(item);
+        await foundList.save();
+      } else {
+        await new List({ name: listName, items: [item] }).save();
+      }
     }
 
-    if (!foundList) {
-      const newList = new List({
-        name: listName,
-        items: [item],
-      });
-      newList.save(function () {
-        res.redirect(listRedirectUrl(listName, filter));
-      });
-    } else {
-      foundList.items.push(item);
-      foundList.save(function () {
-        res.redirect(listRedirectUrl(listName, filter));
-      });
-    }
-  });
-});
+    res.redirect(listRedirectUrl(listName, filter));
+  })
+);
 
-app.post("/toggle", function (req, res) {
-  const itemId = req.body.itemId;
-  const listName = req.body.listName || getTodayKey();
-  const filter = normalizeFilter(req.body.filter);
+app.post(
+  "/toggle",
+  asyncHandler(async (req, res) => {
+    const itemId = req.body.itemId;
+    const listName = req.body.listName || getTodayKey();
+    const filter = normalizeFilter(req.body.filter);
 
-  List.findOne({ name: listName }, function (err, foundList) {
-    if (err || !foundList) {
-      return res.redirect(listRedirectUrl(listName, filter));
-    }
-    const target = foundList.items.id(itemId);
+    const foundList = await List.findOne({ name: listName });
+    const target = foundList && foundList.items.id(itemId);
     if (target) {
       target.completed = !target.completed;
-      foundList.save(function () {
-        res.redirect(listRedirectUrl(listName, filter));
-      });
-    } else {
-      res.redirect(listRedirectUrl(listName, filter));
-    }
-  });
-});
-
-app.post("/clear-completed", function (req, res) {
-  const listName = req.body.listName || getTodayKey();
-  const filter = normalizeFilter(req.body.filter);
-
-  List.findOneAndUpdate(
-    { name: listName },
-    { $pull: { items: { completed: true } } },
-    function (err) {
-      if (err) {
-        console.log(err);
-      }
-      res.redirect(listRedirectUrl(listName, filter));
-    }
-  );
-});
-
-app.post("/delete", function (req, res) {
-  const checkedItemId = req.body.checkbox;
-  const listName = req.body.listName || getTodayKey();
-  const filter = normalizeFilter(req.body.filter);
-
-  List.findOneAndUpdate(
-    { name: listName },
-    { $pull: { items: { _id: checkedItemId } } },
-    function (err) {
-      if (err) {
-        console.log(err);
-      }
-      res.redirect(listRedirectUrl(listName, filter));
-    }
-  );
-});
-
-app.get("/:customListName", (req, res) => {
-  const customListName = _.capitalize(req.params.customListName);
-  const filter = normalizeFilter(req.query.filter);
-
-  List.findOne({ name: customListName }, function (err, foundList) {
-    if (err) {
-      console.log(err);
-      return res.status(500).send("Database error");
+      await foundList.save();
     }
 
+    res.redirect(listRedirectUrl(listName, filter));
+  })
+);
+
+app.post(
+  "/clear-completed",
+  asyncHandler(async (req, res) => {
+    const listName = req.body.listName || getTodayKey();
+    const filter = normalizeFilter(req.body.filter);
+
+    await List.findOneAndUpdate(
+      { name: listName },
+      { $pull: { items: { completed: true } } }
+    );
+
+    res.redirect(listRedirectUrl(listName, filter));
+  })
+);
+
+app.post(
+  "/delete",
+  asyncHandler(async (req, res) => {
+    const checkedItemId = req.body.checkbox;
+    const listName = req.body.listName || getTodayKey();
+    const filter = normalizeFilter(req.body.filter);
+
+    await List.findOneAndUpdate(
+      { name: listName },
+      { $pull: { items: { _id: checkedItemId } } }
+    );
+
+    res.redirect(listRedirectUrl(listName, filter));
+  })
+);
+
+app.get(
+  "/:customListName",
+  asyncHandler(async (req, res) => {
+    const customListName = _.capitalize(req.params.customListName);
+    const filter = normalizeFilter(req.query.filter);
+
+    const foundList = await List.findOne({ name: customListName });
     const items = foundList ? foundList.items : [];
     const completedCount = items.filter((item) => item.completed).length;
 
@@ -271,7 +241,12 @@ app.get("/:customListName", (req, res) => {
       activeCount: items.length - completedCount,
       completedCount,
     });
-  });
+  })
+);
+
+app.use((err, req, res, next) => {
+  console.log(err);
+  res.status(500).send("Something went wrong");
 });
 
 let port = process.env.PORT;
